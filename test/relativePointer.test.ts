@@ -11,6 +11,22 @@ import {
 import {JsonRelativePointer, JsonRelativePointerLike} from '../src/relativePointer';
 
 describe('A JSON Relative Pointer', () => {
+    it('should reuse the remainder without caching values or exposing segments', () => {
+        const pointer = JsonRelativePointer.parse('0/~0~0~1~1');
+        const base = JsonPointer.parse('/item');
+        const root = {item: {'~~//': 1}};
+
+        expect(pointer.get(root, base)).toBe(1);
+        pointer.getSegments().pop();
+        pointer.getRemainderPointer().getSegments().pop();
+        expect(pointer.toString()).toBe('0/~0~0~1~1');
+        expect(pointer.unset(root, base)).toBe(1);
+        expect(pointer.has(root, base)).toBe(false);
+        expect(pointer.has({}, base)).toBe(false);
+        pointer.set(root, 2, base);
+        expect(pointer.get(root, base)).toBe(2);
+    });
+
     it.each(
         [
             ['0#', '0#'],

@@ -9,6 +9,8 @@ import type {
 } from './pointer';
 import {JsonPointer, InvalidSyntaxError, JsonPointerError, InvalidReferenceError} from './pointer';
 
+const remainders = new WeakMap<JsonRelativePointer, JsonPointer>();
+
 /**
  * A value that can be converted to a relative JSON pointer.
  */
@@ -166,6 +168,17 @@ export class JsonRelativePointer implements JsonConvertible {
         return JsonPointer.from(this.segments.slice(1));
     }
 
+    private getCachedRemainder(): JsonPointer {
+        let remainder = remainders.get(this);
+
+        if (remainder === undefined) {
+            remainder = this.getRemainderPointer();
+            remainders.set(this, remainder);
+        }
+
+        return remainder;
+    }
+
     /**
      * Returns the segments of the pointer.
      *
@@ -256,6 +269,10 @@ export class JsonRelativePointer implements JsonConvertible {
      * @throws {InvalidReferenceError} If the pointer references the key of the root value.
      */
     public get<T extends RootValue>(root: T, pointer = JsonPointer.root()): ReferencedValue<T> | JsonPointerSegment {
+        if (this.segments[0] === 0) {
+            return this.getCachedRemainder().get(pointer.get(root)) as ReferencedValue<T>;
+        }
+
         const stack = this.getReferenceStack(root, pointer);
         const [segment, value] = stack[stack.length - 1];
 
@@ -268,7 +285,7 @@ export class JsonRelativePointer implements JsonConvertible {
         }
 
         // Given V = typeof value, and typeof value ⊆ ReferencedValue<T> → ReferencedValue<K> ⊆ ReferencedValue<T>
-        return this.getRemainderPointer().get(value) as ReferencedValue<T>;
+        return this.getCachedRemainder().get(value) as ReferencedValue<T>;
     }
 
     /**
@@ -283,6 +300,10 @@ export class JsonRelativePointer implements JsonConvertible {
      */
     public has(root: RootValue, pointer: JsonPointer = JsonPointer.root()): boolean {
         try {
+            if (this.segments[0] === 0) {
+                return this.getCachedRemainder().has(pointer.get(root));
+            }
+
             this.get(root, pointer);
         } catch {
             return false;
@@ -312,7 +333,7 @@ export class JsonRelativePointer implements JsonConvertible {
         }
 
         const stack = this.getReferenceStack(root, pointer);
-        const remainderPointer = this.getRemainderPointer();
+        const remainderPointer = this.getCachedRemainder();
 
         if (!remainderPointer.isRoot()) {
             remainderPointer.set(stack[stack.length - 1][1] as JsonStructure, value);
@@ -351,7 +372,7 @@ export class JsonRelativePointer implements JsonConvertible {
         }
 
         const stack = this.getReferenceStack(root, pointer);
-        const remainderPointer = this.getRemainderPointer();
+        const remainderPointer = this.getCachedRemainder();
 
         if (!remainderPointer.isRoot()) {
             // Given V = typeof value, and typeof value ⊆ ReferencedValue<T> → ReferencedValue<K> ⊆ ReferencedValue<T>
@@ -422,13 +443,12 @@ export class JsonRelativePointer implements JsonConvertible {
                 throw new InvalidReferenceError('The element index is out of bounds.');
             }
 
-            return [
-                ...stack.slice(0, stackIndex),
-                [offsetIndex, elements[offsetIndex]],
-            ];
+            stack[stackIndex] = [offsetIndex, elements[offsetIndex]];
         }
 
-        return stack.slice(0, stackIndex + 1);
+        stack.length = stackIndex + 1;
+
+        return stack;
     }
 
     /**
@@ -476,7 +496,7 @@ export class JsonRelativePointer implements JsonConvertible {
      */
     public toString(): string {
         const parentSegment = this.segments[0].toString();
-        const remainingSegments = JsonPointer.from(this.segments.slice(1));
+        const remainingSegments = this.getCachedRemainder();
 
         return `${parentSegment}${remainingSegments}`;
     }
