@@ -1,5 +1,10 @@
 import type {JsonConvertible} from '@croct/json';
 
+const missing = Symbol('missing');
+const integer = /^\d+$/;
+const invalidEscape = /~(?![0-1])/;
+const cachedString = Symbol('cachedString');
+
 /**
  * A value that can be converted to a JSON pointer.
  */
@@ -102,6 +107,8 @@ export class JsonPointer implements JsonConvertible {
      */
     private readonly segments: JsonPointerSegments;
 
+    private readonly [cachedString]?: string;
+
     /**
      * Initializes a new pointer from a list of segments.
      *
@@ -144,7 +151,7 @@ export class JsonPointer implements JsonConvertible {
         }
 
         if (Array.isArray(path)) {
-            return JsonPointer.fromSegments(path.map(JsonPointer.normalizeSegment));
+            return new JsonPointer(path.map(JsonPointer.normalizeSegment));
         }
 
         if (typeof path === 'number') {
@@ -167,16 +174,14 @@ export class JsonPointer implements JsonConvertible {
      */
     private static fromSegments(segments: JsonPointerSegment[]): JsonPointer {
         for (const segment of segments) {
-            if (typeof segment === 'number' && (segment < 0 || !Number.isSafeInteger(segment))) {
-                throw new InvalidSyntaxError(`Invalid integer segment "${segment}".`);
-            }
+            JsonPointer.validateSegment(segment);
         }
 
         return new JsonPointer(segments);
     }
 
     /**
-     * Parses a string into a pointer. The string is split on the dot character and
+     * Parses a string into a pointer. The string is split on slashes and
      * segments composed solely of numbers are parsed as integers.
      *
      * @param {string} path The string representation of a pointer.
@@ -190,7 +195,7 @@ export class JsonPointer implements JsonConvertible {
             return JsonPointer.root();
         }
 
-        if (/~(?![0-1])/.test(path)) {
+        if (path.includes('~') && invalidEscape.test(path)) {
             throw new InvalidSyntaxError(`Invalid escape sequence in "${path}".`);
         }
 
@@ -200,9 +205,17 @@ export class JsonPointer implements JsonConvertible {
             );
         }
 
-        return new JsonPointer(path.substring(1)
-            .split('/')
-            .map(JsonPointer.unescapeSegment));
+        const segments: JsonPointerSegments = path.substring(1).split('/');
+
+        for (let i = 0; i < segments.length; i++) {
+            const segment = segments[i] as string;
+
+            segments[i] = segment.includes('~')
+                ? JsonPointer.unescapeSegment(segment)
+                : JsonPointer.parseSegment(segment);
+        }
+
+        return new JsonPointer(segments);
     }
 
     /**
@@ -315,21 +328,21 @@ export class JsonPointer implements JsonConvertible {
      * @throws {InvalidReferenceError} If there is no value at any level of the pointer.
      */
     public get<T extends RootValue>(value: T): ReferencedValue<T> {
-        const iterator = this.traverse(value);
+        return this.read(value, this.segments.length, true);
+    }
 
-        let result = iterator.next();
+    private read(root: RootValue, depth: number, strict: boolean): RootValue {
+        let current = root;
 
-        while (result.done === false) {
-            const next = iterator.next();
+        for (let i = 0; i < depth; i++) {
+            current = this.readSegment(current, i, strict);
 
-            if (next.done !== false) {
+            if (current === missing) {
                 break;
             }
-
-            result = next;
         }
 
-        return result.value[1];
+        return current;
     }
 
     /**
@@ -343,12 +356,10 @@ export class JsonPointer implements JsonConvertible {
      */
     public has(root: RootValue): boolean {
         try {
-            this.get(root);
+            return this.read(root, this.segments.length, false) !== missing;
         } catch {
             return false;
         }
-
-        return true;
     }
 
     /**
@@ -369,7 +380,7 @@ export class JsonPointer implements JsonConvertible {
             throw new JsonPointerError('Cannot set root value.');
         }
 
-        const target = this.getParent().get(root);
+        const target = this.read(root, this.segments.length - 1, true);
 
         if (typeof target !== 'object' || target === null) {
             throw new JsonPointerError(`Cannot set value at "${this.getParent()}".`);
@@ -431,7 +442,7 @@ export class JsonPointer implements JsonConvertible {
         let target: ReferencedValue<T>;
 
         try {
-            target = this.getParent().get(root);
+            target = this.read(root, this.segments.length - 1, false);
         } catch {
             return undefined;
         }
@@ -486,54 +497,52 @@ export class JsonPointer implements JsonConvertible {
         yield [null, current];
 
         for (let i = 0; i < this.segments.length; i++) {
-            if (typeof current !== 'object' || current === null) {
+            current = this.readSegment(current, i, true);
+
+            yield [this.segments[i], current];
+        }
+    }
+
+    private readSegment(current: RootValue, i: number, strict: boolean): RootValue {
+        const segment = this.segments[i];
+
+        if (typeof current !== 'object' || current === null) {
+            if (strict) {
                 throw new InvalidReferenceError(`Cannot read value at "${this.truncatedAt(i)}".`);
             }
+        } else if (Array.isArray(current)) {
+            if (typeof segment === 'number' && segment < current.length) {
+                return current[segment];
+            }
 
-            const segment = this.segments[i];
-
-            if (Array.isArray(current)) {
-                if (segment === '-') {
-                    throw new InvalidReferenceError(
-                        `Index ${current.length} is out of bounds at "${this.truncatedAt(i)}".`,
-                    );
-                }
-
-                if (typeof segment !== 'number') {
+            if (strict) {
+                if (typeof segment !== 'number' && segment !== '-') {
                     throw new InvalidReferenceError(
                         `Expected an object at "${this.truncatedAt(i)}", got an array.`,
                     );
                 }
 
-                if (segment >= current.length) {
-                    throw new InvalidReferenceError(
-                        `Index ${segment} is out of bounds at "${this.truncatedAt(i)}".`,
-                    );
-                }
+                const index = segment === '-' ? current.length : segment;
 
-                current = current[segment];
-
-                yield [segment, current];
-
-                continue;
+                throw new InvalidReferenceError(
+                    `Index ${index} is out of bounds at "${this.truncatedAt(i)}".`,
+                );
             }
-
-            if (typeof segment === 'number') {
+        } else if (typeof segment === 'number') {
+            if (strict) {
                 throw new InvalidReferenceError(
                     `Expected array at "${this.truncatedAt(i)}", got object.`,
                 );
             }
-
-            if (!(segment in current)) {
-                throw new InvalidReferenceError(
-                    `Property "${segment}" does not exist at "${this.truncatedAt(i)}".`,
-                );
-            }
-
-            current = current[segment as keyof typeof current] as ReferencedValue<T>;
-
-            yield [segment, current];
+        } else if (segment in current) {
+            return current[segment];
+        } else if (strict) {
+            throw new InvalidReferenceError(
+                `Property "${segment}" does not exist at "${this.truncatedAt(i)}".`,
+            );
         }
+
+        return missing;
     }
 
     /**
@@ -584,38 +593,41 @@ export class JsonPointer implements JsonConvertible {
             return '';
         }
 
-        return `/${this.segments
+        if (this[cachedString] !== undefined) {
+            return this[cachedString];
+        }
+
+        const result = `/${this.segments
             .map(JsonPointer.escapeSegment)
             .join('/')}`;
-    }
 
-    /**
-     * Normalizes a pointer segments.
-     *
-     * @param segment The segment to normalize.
-     *
-     * @returns {string} The normalized segment.
-     */
-    private static normalizeSegment(this: void, segment: string): JsonPointerSegment {
-        if (/^\d+$/.test(segment)) {
-            return Number.parseInt(segment, 10);
+        if (Object.isExtensible(this)) {
+            Object.defineProperty(this, cachedString, {value: result});
         }
 
-        return segment;
+        return result;
     }
 
-    /**
-     * Converts a segment to its normalized form.
-     *
-     * @param segment The escaped segment to convert into its normalized form.
-     */
-    private static unescapeSegment(this: void, segment: string): JsonPointerSegment {
-        const normalizedSegment = JsonPointer.normalizeSegment(segment);
+    private static normalizeSegment(this: void, segment: JsonPointerSegment): JsonPointerSegment {
+        const value = typeof segment === 'number' ? segment : JsonPointer.parseSegment(segment);
 
-        if (typeof normalizedSegment === 'number') {
-            return normalizedSegment;
+        JsonPointer.validateSegment(value);
+
+        // Array inputs historically normalize negative zero to zero.
+        return value === 0 ? 0 : value;
+    }
+
+    private static validateSegment(value: JsonPointerSegment): void {
+        if (typeof value === 'number' && (value < 0 || !Number.isSafeInteger(value))) {
+            throw new InvalidSyntaxError(`Invalid integer segment "${value}".`);
         }
+    }
 
+    private static parseSegment(segment: string): JsonPointerSegment {
+        return integer.test(segment) ? Number.parseInt(segment, 10) : segment;
+    }
+
+    private static unescapeSegment(segment: string): string {
         /*
          * First transform any occurrence of the sequence '~1' to '/', and then
          * transform any occurrence of the sequence '~0' to '~', avoiding
@@ -623,7 +635,7 @@ export class JsonPointer implements JsonConvertible {
          * which would be incorrect (the string '~01' correctly becomes '~1'
          * after transformation).
          */
-        return normalizedSegment.replace(/~1/g, '/')
+        return segment.replace(/~1/g, '/')
             .replace(/~0/g, '~');
     }
 
@@ -637,13 +649,17 @@ export class JsonPointer implements JsonConvertible {
             return `${segment}`;
         }
 
+        if (!segment.includes('~') && !segment.includes('/')) {
+            return segment;
+        }
+
         /**
          * First transform any occurrence of '~' to '~0', and then transform any
          * occurrence of '/' to '~1' to avoid the error of turning '/' first into
          * '~1' and then into '~01', which would be incorrect (the string '/'
          * correctly becomes '~1' after transformation)
          */
-        return segment.replace('~', '~0')
-            .replace('/', '~1');
+        return segment.replace(/~/g, '~0')
+            .replace(/\//g, '~1');
     }
 }
