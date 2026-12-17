@@ -11,6 +11,15 @@ import {
 } from '../src';
 
 describe('A JSON Pointer', () => {
+    it('should keep cached values out of equality checks and support frozen pointers', () => {
+        const pointer = JsonPointer.parse('/example');
+        const frozen = Object.freeze(JsonPointer.parse('/example'));
+
+        expect(pointer.toString()).toBe('/example');
+        expect(pointer).toStrictEqual(frozen);
+        expect(frozen.toString()).toBe('/example');
+    });
+
     it('should escape every occurrence and keep cached strings independent of segment copies', () => {
         const segments = ['~1//~', '01', ''];
         const pointer = JsonPointer.from(segments);

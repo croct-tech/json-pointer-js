@@ -9,7 +9,7 @@ import type {
 } from './pointer';
 import {JsonPointer, InvalidSyntaxError, JsonPointerError, InvalidReferenceError} from './pointer';
 
-const remainders = new WeakMap<JsonRelativePointer, JsonPointer>();
+const cachedRemainder = Symbol('cachedRemainder');
 
 /**
  * A value that can be converted to a relative JSON pointer.
@@ -26,6 +26,8 @@ export class JsonRelativePointer implements JsonConvertible {
      * The list of segments that form the pointer.
      */
     private readonly segments: JsonPointerSegments;
+
+    private readonly [cachedRemainder]?: JsonPointer;
 
     private constructor(segments: JsonPointerSegments) {
         this.segments = segments;
@@ -169,11 +171,14 @@ export class JsonRelativePointer implements JsonConvertible {
     }
 
     private getCachedRemainder(): JsonPointer {
-        let remainder = remainders.get(this);
+        if (this[cachedRemainder] !== undefined) {
+            return this[cachedRemainder];
+        }
 
-        if (remainder === undefined) {
-            remainder = this.getRemainderPointer();
-            remainders.set(this, remainder);
+        const remainder = this.getRemainderPointer();
+
+        if (Object.isExtensible(this)) {
+            Object.defineProperty(this, cachedRemainder, {value: remainder});
         }
 
         return remainder;

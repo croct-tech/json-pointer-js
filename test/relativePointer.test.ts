@@ -11,6 +11,15 @@ import {
 import {JsonRelativePointer, JsonRelativePointerLike} from '../src/relativePointer';
 
 describe('A JSON Relative Pointer', () => {
+    it('should keep cached values out of equality checks and support frozen pointers', () => {
+        const pointer = JsonRelativePointer.parse('0/example');
+        const frozen = Object.freeze(JsonRelativePointer.parse('0/example'));
+
+        expect(pointer.toString()).toBe('0/example');
+        expect(pointer).toStrictEqual(frozen);
+        expect(frozen.toString()).toBe('0/example');
+    });
+
     it('should reuse the remainder without caching values or exposing segments', () => {
         const pointer = JsonRelativePointer.parse('0/~0~0~1~1');
         const base = JsonPointer.parse('/item');

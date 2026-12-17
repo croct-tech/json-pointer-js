@@ -3,7 +3,7 @@ import type {JsonConvertible} from '@croct/json';
 const missing = Symbol('missing');
 const integer = /^\d+$/;
 const invalidEscape = /~(?![0-1])/;
-const strings = new WeakMap<JsonPointer, string>();
+const cachedString = Symbol('cachedString');
 
 /**
  * A value that can be converted to a JSON pointer.
@@ -106,6 +106,8 @@ export class JsonPointer implements JsonConvertible {
      * The list of segments that form the pointer.
      */
     private readonly segments: JsonPointerSegments;
+
+    private readonly [cachedString]?: string;
 
     /**
      * Initializes a new pointer from a list of segments.
@@ -591,13 +593,16 @@ export class JsonPointer implements JsonConvertible {
             return '';
         }
 
-        let result = strings.get(this);
+        if (this[cachedString] !== undefined) {
+            return this[cachedString];
+        }
 
-        if (result === undefined) {
-            result = `/${this.segments
-                .map(JsonPointer.escapeSegment)
-                .join('/')}`;
-            strings.set(this, result);
+        const result = `/${this.segments
+            .map(JsonPointer.escapeSegment)
+            .join('/')}`;
+
+        if (Object.isExtensible(this)) {
+            Object.defineProperty(this, cachedString, {value: result});
         }
 
         return result;
