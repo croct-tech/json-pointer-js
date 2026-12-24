@@ -11,6 +11,13 @@ import {
 import {JsonRelativePointer, JsonRelativePointerLike} from '../src/relativePointer';
 
 describe('A JSON Relative Pointer', () => {
+    it('should work when a proxy rejects cache writes', () => {
+        const pointer = new Proxy(JsonRelativePointer.parse('0/example'), {defineProperty: () => false});
+
+        expect(pointer.has({example: 1})).toBe(true);
+        expect(pointer.toString()).toBe('0/example');
+    });
+
     it('should keep cached values out of equality checks and support frozen pointers', () => {
         const pointer = JsonRelativePointer.parse('0/example');
         const frozen = Object.freeze(JsonRelativePointer.parse('0/example'));

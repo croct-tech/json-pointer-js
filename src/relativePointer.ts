@@ -27,7 +27,7 @@ export class JsonRelativePointer implements JsonConvertible {
      */
     private readonly segments: JsonPointerSegments;
 
-    private readonly [cachedRemainder]?: JsonPointer;
+    private declare readonly [cachedRemainder]?: JsonPointer;
 
     private constructor(segments: JsonPointerSegments) {
         this.segments = segments;
@@ -177,9 +177,7 @@ export class JsonRelativePointer implements JsonConvertible {
 
         const remainder = this.getRemainderPointer();
 
-        if (Object.isExtensible(this)) {
-            Object.defineProperty(this, cachedRemainder, {value: remainder});
-        }
+        Reflect.defineProperty(this, cachedRemainder, {value: remainder});
 
         return remainder;
     }

@@ -11,6 +11,13 @@ import {
 } from '../src';
 
 describe('A JSON Pointer', () => {
+    it('should work when a proxy rejects cache writes', () => {
+        const pointer = new Proxy(JsonPointer.parse('/example'), {defineProperty: () => false});
+
+        expect(pointer.has({example: 1})).toBe(true);
+        expect(pointer.toString()).toBe('/example');
+    });
+
     it('should keep cached values out of equality checks and support frozen pointers', () => {
         const pointer = JsonPointer.parse('/example');
         const frozen = Object.freeze(JsonPointer.parse('/example'));

@@ -107,7 +107,7 @@ export class JsonPointer implements JsonConvertible {
      */
     private readonly segments: JsonPointerSegments;
 
-    private readonly [cachedString]?: string;
+    private declare readonly [cachedString]?: string;
 
     /**
      * Initializes a new pointer from a list of segments.
@@ -601,9 +601,7 @@ export class JsonPointer implements JsonConvertible {
             .map(JsonPointer.escapeSegment)
             .join('/')}`;
 
-        if (Object.isExtensible(this)) {
-            Object.defineProperty(this, cachedString, {value: result});
-        }
+        Reflect.defineProperty(this, cachedString, {value: result});
 
         return result;
     }
