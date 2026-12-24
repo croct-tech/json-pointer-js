@@ -11,6 +11,85 @@ import {
 } from '../src';
 
 describe('A JSON Pointer', () => {
+    it('should work when a proxy rejects cache writes', () => {
+        const pointer = new Proxy(JsonPointer.parse('/example'), {defineProperty: () => false});
+
+        expect(pointer.has({example: 1})).toBe(true);
+        expect(pointer.toString()).toBe('/example');
+    });
+
+    it('should keep cached values out of equality checks and support frozen pointers', () => {
+        const pointer = JsonPointer.parse('/example');
+        const frozen = Object.freeze(JsonPointer.parse('/example'));
+
+        expect(pointer.toString()).toBe('/example');
+        expect(pointer).toStrictEqual(frozen);
+        expect(frozen.toString()).toBe('/example');
+    });
+
+    it('should escape every occurrence and keep cached strings independent of segment copies', () => {
+        const segments = ['~1//~', '01', ''];
+        const pointer = JsonPointer.from(segments);
+        const path = '/~01~1~1~0/1/';
+
+        expect(pointer.toString()).toBe(path);
+        segments[0] = 'changed';
+        pointer.getSegments().pop();
+        expect(pointer.toJSON()).toBe(path);
+        expect(pointer.getSegments()).toEqual(['~1//~', 1, '']);
+        expect(JsonPointer.parse(path).equals(pointer)).toBe(true);
+    });
+
+    it('should preserve the behavior of sparse segment lists', () => {
+        const pointer = JsonPointer.from(new Array(1));
+
+        expect(pointer.getSegments()).toStrictEqual([undefined]);
+        expect(() => pointer.get([])).toThrowWithMessage(
+            InvalidReferenceError,
+            'Expected an object at "", got an array.',
+        );
+    });
+
+    it('should distinguish missing paths from existing undefined values', () => {
+        const pointer = JsonPointer.parse('/items/0');
+
+        expect(JsonPointer.root().has(undefined)).toBe(true);
+        expect(pointer.has({items: [undefined]})).toBe(true);
+        expect(pointer.has({items: new Array(1)})).toBe(true);
+        expect(pointer.has({items: []})).toBe(false);
+        expect(JsonPointer.parse('/key').has(Object.create({key: undefined}))).toBe(true);
+    });
+
+    it('should suppress getter errors only for existence checks and missing ancestors on unset', () => {
+        const error = new Error('inaccessible');
+        const root = {
+            get key(): never {
+                throw error;
+            },
+        };
+        const pointer = JsonPointer.parse('/key/child');
+
+        expect(pointer.has(root)).toBe(false);
+        expect(pointer.unset(root)).toBeUndefined();
+        expect(() => pointer.get(root)).toThrow(error);
+        expect(() => pointer.set(root, 1)).toThrow(error);
+        expect(() => JsonPointer.parse('/key').unset(root)).toThrow(error);
+    });
+
+    it.each([
+        [null, 'Cannot read value at "/a~1b".'],
+        [{}, 'Property "key" does not exist at "/a~1b".'],
+        [[], 'Expected an object at "/a~1b", got an array.'],
+    ] as const)('should preserve ancestor errors for %j', (parent, message) => {
+        const pointer = JsonPointer.parse('/a~1b/key/child');
+        const root = {'a/b': parent};
+
+        expect(() => pointer.get(root)).toThrowWithMessage(InvalidReferenceError, message);
+        expect(() => pointer.set(root, 1)).toThrowWithMessage(InvalidReferenceError, message);
+        expect(pointer.has(root)).toBe(false);
+        expect(pointer.unset(root)).toBeUndefined();
+    });
+
     function toArray(iterator: Iterator<any>): any[] {
         const array: any[] = [];
 
