@@ -39,8 +39,28 @@ These are the main highlight that distinguishes it from similar libraries:
 We recommend using [NPM](https://www.npmjs.com) to install the package:
 
 ```sh
-npm install @croct-tech/json-pointer
+npm install @croct/json-pointer
 ```
+
+## Using maps
+
+Pointers look up entries in native JavaScript `Map` instances by key. A key such as `size` or `get`
+refers to the stored entry, even when the map has a property with the same name.
+
+```ts
+import {JsonPointer} from '@croct/json-pointer';
+
+const items = new Map([['size', 'medium']]);
+const pointer = JsonPointer.parse('/size');
+
+pointer.get(items); // 'medium'
+pointer.set(items, 'large');
+pointer.unset(items); // 'large'
+pointer.has(items); // false
+```
+
+As with plain objects, numeric segments are reserved for array indices. Use string keys that
+the pointer parser does not interpret as indices.
 
 ## Contributing
 
