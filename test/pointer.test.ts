@@ -11,6 +11,61 @@ import {
 } from '../src';
 
 describe('A JSON Pointer', () => {
+    it('should traverse map entries nested in objects and arrays', () => {
+        const entry = new Map([['a/b', 'value']]);
+        const root = {items: [entry]};
+        const pointer = JsonPointer.parse('/items/0/a~1b');
+
+        expect(pointer.has(root)).toBe(true);
+        expect(pointer.get(root)).toBe('value');
+        expect(toArray(pointer.traverse(root))).toStrictEqual([
+            [null, root],
+            ['items', root.items],
+            [0, entry],
+            ['a/b', 'value'],
+        ]);
+    });
+
+    it('should distinguish missing map entries from entries containing undefined', () => {
+        const map = new Map([['size', undefined]]);
+        const pointer = JsonPointer.parse('/size');
+        const value: typeof map | undefined = pointer.get(map);
+
+        expect(pointer.has(map)).toBe(true);
+        expect(value).toBeUndefined();
+        expect(pointer.unset(map)).toBeUndefined();
+        expect(map.has('size')).toBe(false);
+        expect(pointer.has(map)).toBe(false);
+        expect(() => pointer.get(map)).toThrowWithMessage(
+            InvalidReferenceError,
+            'Property "size" does not exist at "".',
+        );
+    });
+
+    it('should write and remove map entries without replacing map methods', () => {
+        const map = new Map<string, string>();
+        const pointer = JsonPointer.parse('/get');
+
+        expect(pointer.has(map)).toBe(false);
+        pointer.set(map, 'first');
+        expect(map.get('get')).toBe('first');
+        pointer.set(map, 'second');
+        expect(pointer.unset(map)).toBe('second');
+        expect(map.size).toBe(0);
+        expect(pointer.unset(map)).toBeUndefined();
+    });
+
+    it('should reserve numeric segments for arrays even inside a map', () => {
+        const map = new Map([['0', 'value']]);
+        const pointer = JsonPointer.parse('/0');
+
+        expect(pointer.has(map)).toBe(false);
+        expect(() => pointer.get(map)).toThrow(InvalidReferenceError);
+        expect(() => pointer.set(map, 'other')).toThrow('Expected array at "", got object.');
+        expect(pointer.unset(map)).toBeUndefined();
+        expect(map.get('0')).toBe('value');
+    });
+
     it('should work when a proxy rejects cache writes', () => {
         const pointer = new Proxy(JsonPointer.parse('/example'), {defineProperty: () => false});
 

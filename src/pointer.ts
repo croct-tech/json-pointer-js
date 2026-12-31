@@ -39,7 +39,7 @@ type NestedValue<T, U = never> = T | (
     T extends object
         ? T extends U
             ? NestedValue<Diff<T, U>, U>
-            : T extends Array<infer I>
+            : T extends Array<infer I> | ReadonlyMap<unknown, infer I>
                 ? NestedValue<I, U | T>
                 : NestedValue<T[keyof T], U | T>
         : never
@@ -417,6 +417,12 @@ export class JsonPointer implements JsonConvertible {
             throw new Error(`Expected an object at "${this.getParent()}", got an array.`);
         }
 
+        if (parent instanceof Map) {
+            parent.set(segment, value);
+
+            return;
+        }
+
         parent[segment] = value;
     }
 
@@ -464,6 +470,14 @@ export class JsonPointer implements JsonConvertible {
             const value = parent[segment];
 
             parent.splice(segment, 1);
+
+            return value;
+        }
+
+        if (parent instanceof Map) {
+            const value = parent.get(segment);
+
+            parent.delete(segment);
 
             return value;
         }
@@ -534,12 +548,21 @@ export class JsonPointer implements JsonConvertible {
                     `Expected array at "${this.truncatedAt(i)}", got object.`,
                 );
             }
-        } else if (segment in current) {
-            return current[segment];
-        } else if (strict) {
-            throw new InvalidReferenceError(
-                `Property "${segment}" does not exist at "${this.truncatedAt(i)}".`,
-            );
+        } else {
+            if (current instanceof Map) {
+                // A present entry may contain undefined, and map methods are not entries.
+                if (current.has(segment)) {
+                    return current.get(segment);
+                }
+            } else if (segment in current) {
+                return current[segment];
+            }
+
+            if (strict) {
+                throw new InvalidReferenceError(
+                    `Property "${segment}" does not exist at "${this.truncatedAt(i)}".`,
+                );
+            }
         }
 
         return missing;

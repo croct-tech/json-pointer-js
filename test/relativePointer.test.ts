@@ -11,6 +11,18 @@ import {
 import {JsonRelativePointer, JsonRelativePointerLike} from '../src/relativePointer';
 
 describe('A JSON Relative Pointer', () => {
+    it('should resolve siblings in a map', () => {
+        const root = new Map([['left', 1], ['right', 2]]);
+        const base = JsonPointer.parse('/left');
+        const pointer = JsonRelativePointer.parse('1/right');
+
+        expect(pointer.get(root, base)).toBe(2);
+        pointer.set(root, 3, base);
+        expect(root.get('right')).toBe(3);
+        expect(pointer.unset(root, base)).toBe(3);
+        expect(pointer.has(root, base)).toBe(false);
+    });
+
     it('should work when a proxy rejects cache writes', () => {
         const pointer = new Proxy(JsonRelativePointer.parse('0/example'), {defineProperty: () => false});
 
